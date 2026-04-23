@@ -1,0 +1,1966 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>育児タスクスケジューラー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  :root {
+    --bg: #f7f9fc;
+    --card: #ffffff;
+    --border: #e5e9f0;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --parent-a: #3b82f6;
+    --parent-b: #ec4899;
+    --sleep: #8b5cf6;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --ok: #10b981;
+  }
+  html, body { -webkit-text-size-adjust: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI",
+      "Meiryo", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding-bottom: env(safe-area-inset-bottom, 0);
+  }
+  /* タッチ操作: 最小44pxの快適タップ領域(Apple HIG準拠) */
+  button, input, select, textarea {
+    min-height: 40px;
+    font-size: 16px; /* iOSでフォーカス時ズーム防止 */
+  }
+  @media (min-width: 640px) {
+    button, input, select, textarea { font-size: 14px; }
+  }
+  .tab-active {
+    background: #111827;
+    color: #fff;
+  }
+  .cal-grid {
+    display: grid;
+    grid-template-columns: 48px repeat(7, minmax(88px, 1fr));
+    gap: 1px;
+    background: var(--border);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    min-width: 660px;
+  }
+  @media (min-width: 640px) {
+    .cal-grid { grid-template-columns: 60px repeat(7, 1fr); min-width: 0; }
+  }
+  .cal-cell {
+    background: #fff;
+    min-height: 36px;
+    position: relative;
+  }
+  .cal-header {
+    background: #f3f4f6;
+    padding: 8px 4px;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .cal-time {
+    background: #f9fafb;
+    text-align: right;
+    padding: 2px 6px;
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .cal-day-col {
+    position: relative;
+    background: #fff;
+  }
+  .event {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    border-radius: 4px;
+    padding: 2px 4px;
+    font-size: 10px;
+    color: #fff;
+    overflow: hidden;
+    cursor: pointer;
+    border: 1px solid rgba(0,0,0,0.1);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+  }
+  .event:hover { filter: brightness(1.05); }
+  .badge {
+    display: inline-block;
+    padding: 2px 6px;
+    font-size: 10px;
+    border-radius: 10px;
+    font-weight: 600;
+  }
+  .gauge-bg { stroke: #e5e7eb; }
+  select, input, textarea { outline: none; }
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,.4);
+    display: flex; align-items: flex-end; justify-content: center; z-index: 50;
+  }
+  @media (min-width: 640px) {
+    .modal-backdrop { align-items: center; padding: 16px; }
+  }
+  .modal-card {
+    background: #fff; width: 100%; max-width: 560px;
+    max-height: 92vh; overflow-y: auto;
+    border-radius: 18px 18px 0 0;
+    padding: 16px;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0));
+  }
+  @media (min-width: 640px) {
+    .modal-card { border-radius: 14px; padding: 20px; }
+  }
+  /* スマホ用フローティングアクションボタン */
+  .fab {
+    position: fixed;
+    right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0));
+    width: 56px; height: 56px; border-radius: 50%;
+    background: #111827; color: #fff; font-size: 26px;
+    box-shadow: 0 6px 16px rgba(0,0,0,.25);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 40;
+  }
+  @media (min-width: 640px) {
+    .fab { display: none; }
+  }
+  .today-col { background: #fef9c3 !important; }
+  .scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+  .scrollbar::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 3px; }
+</style>
+</head>
+<body class="min-h-screen">
+
+<div id="app" class="max-w-7xl mx-auto p-3 sm:p-4 pb-24 sm:pb-4">
+
+  <!-- HEADER -->
+  <header class="flex items-center justify-between mb-3 gap-2">
+    <div class="min-w-0">
+      <h1 class="text-lg sm:text-2xl font-bold flex items-center gap-1 truncate">
+        <span>👶</span><span class="truncate">育児スケジューラー</span>
+      </h1>
+      <p class="hidden sm:block text-sm text-gray-500">夫婦で支え合う、睡眠と予定を守るダッシュボード</p>
+    </div>
+    <div class="flex gap-1 sm:gap-2 flex-shrink-0">
+      <button id="btnAdd" class="bg-black text-white px-3 sm:px-4 py-2 rounded-lg text-sm hover:bg-gray-800 whitespace-nowrap">
+        ＋<span class="hidden sm:inline"> 新しいタスク</span>
+      </button>
+      <button id="btnExport" class="bg-white border px-2 sm:px-3 py-2 rounded-lg text-sm hover:bg-gray-50" title="エクスポート">
+        <span class="sm:hidden">⬇</span><span class="hidden sm:inline">エクスポート</span>
+      </button>
+      <button id="btnImport" class="bg-white border px-2 sm:px-3 py-2 rounded-lg text-sm hover:bg-gray-50" title="インポート">
+        <span class="sm:hidden">⬆</span><span class="hidden sm:inline">インポート</span>
+      </button>
+      <input type="file" id="importFile" class="hidden" accept="application/json">
+    </div>
+  </header>
+
+  <!-- TABS -->
+  <nav class="flex gap-1 sm:gap-2 mb-3 sm:mb-4 border-b pb-2 overflow-x-auto scrollbar whitespace-nowrap">
+    <button data-tab="dashboard" class="tab px-3 sm:px-4 py-2 rounded-lg text-sm tab-active">📊<span class="hidden sm:inline"> ダッシュボード</span><span class="sm:hidden"> ダッシュ</span></button>
+    <button data-tab="calendar" class="tab px-3 sm:px-4 py-2 rounded-lg text-sm hover:bg-gray-100">📅<span class="hidden sm:inline"> カレンダー</span></button>
+    <button data-tab="tasks" class="tab px-3 sm:px-4 py-2 rounded-lg text-sm hover:bg-gray-100">✓<span class="hidden sm:inline"> タスク</span></button>
+    <button data-tab="sleep" class="tab px-3 sm:px-4 py-2 rounded-lg text-sm hover:bg-gray-100">😴<span class="hidden sm:inline"> 睡眠</span></button>
+    <button data-tab="feeding" class="tab px-3 sm:px-4 py-2 rounded-lg text-sm hover:bg-gray-100">🍼<span class="hidden sm:inline"> 授乳・搾乳</span></button>
+    <button data-tab="optimizer" class="tab px-3 sm:px-4 py-2 rounded-lg text-sm hover:bg-gray-100">🤖<span class="hidden sm:inline"> 最適化</span></button>
+    <button data-tab="settings" class="tab px-3 sm:px-4 py-2 rounded-lg text-sm hover:bg-gray-100">⚙<span class="hidden sm:inline"> 設定</span></button>
+  </nav>
+
+  <!-- ALERT BAR -->
+  <div id="alertBar" class="hidden mb-4"></div>
+
+  <!-- DASHBOARD -->
+  <section id="view-dashboard" class="view">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">今日のタスク</div>
+        <div class="flex items-end justify-between mt-2">
+          <div class="text-3xl font-bold" id="sumTodayTotal">0</div>
+          <div class="text-xs text-gray-500">件</div>
+        </div>
+        <div class="mt-3 flex gap-2 text-xs">
+          <span class="badge" style="background:var(--parent-a);color:#fff" id="sumTodayA">A: 0</span>
+          <span class="badge" style="background:var(--parent-b);color:#fff" id="sumTodayB">B: 0</span>
+          <span class="badge bg-gray-200 text-gray-700" id="sumTodayShared">共通: 0</span>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">昨夜の睡眠時間</div>
+        <div class="grid grid-cols-2 gap-3 mt-2">
+          <div>
+            <div class="text-[10px]" id="labelA">親A</div>
+            <div class="text-2xl font-bold" id="sleepA">0.0h</div>
+            <div class="text-[10px] text-gray-500" id="sleepAStatus">-</div>
+          </div>
+          <div>
+            <div class="text-[10px]" id="labelB">親B</div>
+            <div class="text-2xl font-bold" id="sleepB">0.0h</div>
+            <div class="text-[10px] text-gray-500" id="sleepBStatus">-</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">今週の負担バランス</div>
+        <div class="flex items-center gap-2 mt-3">
+          <div class="w-full bg-gray-100 h-4 rounded-full overflow-hidden flex">
+            <div id="balA" style="background:var(--parent-a);width:50%" class="h-full"></div>
+            <div id="balB" style="background:var(--parent-b);width:50%" class="h-full"></div>
+          </div>
+        </div>
+        <div class="flex justify-between text-xs mt-1">
+          <span id="balALabel">A 50%</span>
+          <span id="balBLabel">B 50%</span>
+        </div>
+        <div class="text-[10px] text-gray-500 mt-2" id="balMsg">-</div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="bg-white rounded-xl border p-4 lg:col-span-2">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="font-semibold">過去7日間の睡眠時間</h3>
+          <div class="text-xs text-gray-500">目標: <span id="sleepGoal">7</span> 時間</div>
+        </div>
+        <canvas id="sleepChart" height="120"></canvas>
+      </div>
+      <div class="bg-white rounded-xl border p-4">
+        <h3 class="font-semibold mb-2">タスク種別分布(今週)</h3>
+        <canvas id="typeChart" height="180"></canvas>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4 mt-4">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="font-semibold">今日の予定</h3>
+        <div class="text-xs text-gray-500" id="todayLabel"></div>
+      </div>
+      <div id="todayList" class="divide-y"></div>
+    </div>
+  </section>
+
+  <!-- CALENDAR -->
+  <section id="view-calendar" class="view hidden">
+    <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
+      <div class="flex gap-2 items-center">
+        <button id="prevWeek" class="bg-white border rounded-lg px-3 py-1 text-sm">＜</button>
+        <div id="weekLabel" class="font-semibold"></div>
+        <button id="nextWeek" class="bg-white border rounded-lg px-3 py-1 text-sm">＞</button>
+        <button id="todayBtn" class="bg-white border rounded-lg px-3 py-1 text-sm ml-1">今日</button>
+      </div>
+      <div class="flex gap-3 text-xs items-center">
+        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:var(--parent-a)"></span><span id="legendA">親A</span></span>
+        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:var(--parent-b)"></span><span id="legendB">親B</span></span>
+        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded" style="background:var(--sleep)"></span>睡眠</span>
+        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-gray-400"></span>共通/他</span>
+      </div>
+    </div>
+    <div class="bg-white rounded-xl border p-2 overflow-auto scrollbar" style="max-height:75vh">
+      <div id="calRoot"></div>
+    </div>
+  </section>
+
+  <!-- TASKS -->
+  <section id="view-tasks" class="view hidden">
+    <div class="flex gap-2 mb-3 flex-wrap">
+      <select id="filterAssignee" class="border rounded-lg px-2 py-1 text-sm">
+        <option value="">担当: 全員</option>
+        <option value="A">親Aのみ</option>
+        <option value="B">親Bのみ</option>
+        <option value="SHARED">共通</option>
+      </select>
+      <select id="filterCategory" class="border rounded-lg px-2 py-1 text-sm">
+        <option value="">カテゴリ: 全て</option>
+      </select>
+      <input id="filterSearch" placeholder="検索..." class="border rounded-lg px-2 py-1 text-sm flex-1 min-w-[150px]" />
+    </div>
+    <div id="taskList" class="space-y-2"></div>
+  </section>
+
+  <!-- SLEEP LOG -->
+  <section id="view-sleep" class="view hidden">
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <h3 class="font-semibold mb-3">睡眠記録の追加</h3>
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-2">
+        <select id="sleepParent" class="border rounded-lg px-2 py-2 text-sm col-span-2 md:col-span-1">
+          <option value="A">親A</option>
+          <option value="B">親B</option>
+        </select>
+        <input id="sleepStart" type="datetime-local" class="border rounded-lg px-2 py-2 text-sm col-span-2 md:col-span-1">
+        <input id="sleepEnd" type="datetime-local" class="border rounded-lg px-2 py-2 text-sm col-span-2 md:col-span-1">
+        <input id="sleepMemo" type="text" placeholder="メモ(任意)" class="border rounded-lg px-2 py-2 text-sm col-span-2 md:col-span-1">
+        <button id="sleepAdd" class="bg-black text-white rounded-lg px-3 py-2 text-sm col-span-2 md:col-span-1">記録する</button>
+      </div>
+      <p class="text-xs text-gray-500 mt-2">※ 断眠・仮眠などは複数記録してください。自動で合計されます。</p>
+    </div>
+    <div class="bg-white rounded-xl border p-4">
+      <h3 class="font-semibold mb-2">睡眠ログ一覧</h3>
+      <div id="sleepList" class="divide-y"></div>
+    </div>
+  </section>
+
+  <!-- FEEDING LOG -->
+  <section id="view-feeding" class="view hidden">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">直近の平均間隔</div>
+        <div class="text-3xl font-bold mt-1" id="fdAvgInterval">-</div>
+        <div class="text-xs text-gray-500 mt-1" id="fdAvgIntervalSub"></div>
+      </div>
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">平均授乳量</div>
+        <div class="text-3xl font-bold mt-1" id="fdAvgVolume">-</div>
+        <div class="text-xs text-gray-500 mt-1" id="fdAvgVolumeSub"></div>
+      </div>
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">次回予測</div>
+        <div class="text-3xl font-bold mt-1" id="fdNextPred">-</div>
+        <div class="text-xs text-gray-500 mt-1" id="fdNextPredSub"></div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <h3 class="font-semibold mb-3">授乳を記録</h3>
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-2">
+        <input id="feTime" type="datetime-local" class="border rounded-lg px-2 py-2 text-sm col-span-2">
+        <select id="feMethod" class="border rounded-lg px-2 py-2 text-sm">
+          <option value="breast">直接授乳</option>
+          <option value="pumped">搾乳ミルク</option>
+          <option value="formula">ミルク</option>
+          <option value="mixed">混合</option>
+        </select>
+        <input id="feVolume" type="number" min="0" step="10" placeholder="量(ml)" class="border rounded-lg px-2 py-2 text-sm">
+        <input id="feDur" type="number" min="0" step="1" placeholder="時間(分)" class="border rounded-lg px-2 py-2 text-sm">
+        <select id="feParent" class="border rounded-lg px-2 py-2 text-sm">
+          <option value="B">親B</option>
+          <option value="A">親A</option>
+        </select>
+        <select id="feSide" class="border rounded-lg px-2 py-2 text-sm">
+          <option value="">-</option>
+          <option value="L">左</option>
+          <option value="R">右</option>
+          <option value="LR">両側</option>
+        </select>
+        <input id="feNote" type="text" placeholder="メモ" class="border rounded-lg px-2 py-2 text-sm col-span-3 md:col-span-4">
+        <button id="feAdd" class="bg-black text-white rounded-lg px-3 py-2 text-sm col-span-3 md:col-span-2">記録</button>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <h3 class="font-semibold mb-3">搾乳を記録</h3>
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-2">
+        <input id="puTime" type="datetime-local" class="border rounded-lg px-2 py-2 text-sm col-span-2">
+        <input id="puVolume" type="number" min="0" step="10" placeholder="量(ml)" class="border rounded-lg px-2 py-2 text-sm">
+        <input id="puDur" type="number" min="0" step="1" placeholder="時間(分)" class="border rounded-lg px-2 py-2 text-sm">
+        <select id="puSide" class="border rounded-lg px-2 py-2 text-sm">
+          <option value="">-</option>
+          <option value="L">左</option>
+          <option value="R">右</option>
+          <option value="LR">両側</option>
+        </select>
+        <input id="puNote" type="text" placeholder="メモ" class="border rounded-lg px-2 py-2 text-sm col-span-3 md:col-span-4">
+        <button id="puAdd" class="bg-black text-white rounded-lg px-3 py-2 text-sm col-span-3 md:col-span-1">記録</button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-white rounded-xl border p-4">
+        <h3 class="font-semibold mb-2">授乳ログ (新しい順)</h3>
+        <div id="feList" class="divide-y max-h-[400px] overflow-auto scrollbar"></div>
+      </div>
+      <div class="bg-white rounded-xl border p-4">
+        <h3 class="font-semibold mb-2">搾乳ログ (新しい順)</h3>
+        <div id="puList" class="divide-y max-h-[400px] overflow-auto scrollbar"></div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4 mt-4">
+      <h3 class="font-semibold mb-2">直近48時間の授乳パターン</h3>
+      <canvas id="feedingPatternChart" height="120"></canvas>
+    </div>
+  </section>
+
+  <!-- OPTIMIZER -->
+  <section id="view-optimizer" class="view hidden">
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <div class="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <h3 class="font-semibold text-lg">🤖 夜間タスクの組合せ最適化</h3>
+          <p class="text-xs text-gray-500 mt-1 max-w-xl">
+            授乳・搾乳記録から次回授乳タイミングと必要量を動的に予測し、父の夜間担当量と最終授乳量を調整することで、
+            母の連続睡眠ブロックを最大化する組合せを計算します。
+          </p>
+        </div>
+        <button id="optRun" class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm hover:bg-indigo-700">今夜のプランを生成</button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">赤ちゃんの月齢</div>
+        <div class="text-2xl font-bold mt-1" id="optBabyAge">-</div>
+      </div>
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">推定授乳間隔</div>
+        <div class="text-2xl font-bold mt-1" id="optInterval">-</div>
+        <div class="text-[10px] text-gray-500" id="optIntervalSub"></div>
+      </div>
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">推定1回量</div>
+        <div class="text-2xl font-bold mt-1" id="optVolume">-</div>
+        <div class="text-[10px] text-gray-500" id="optVolumeSub"></div>
+      </div>
+      <div class="bg-white rounded-xl border p-4">
+        <div class="text-xs text-gray-500">次回授乳予測</div>
+        <div class="text-2xl font-bold mt-1" id="optNext">-</div>
+        <div class="text-[10px] text-gray-500" id="optNextSub"></div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <h3 class="font-semibold mb-3">最適化パラメータ</h3>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div>
+          <label class="text-xs text-gray-500">対象日</label>
+          <input id="optDate" type="date" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">母の就寝時刻</label>
+          <input id="optMSleep" type="time" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">母の目標起床</label>
+          <input id="optMWake" type="time" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">父の担当終了</label>
+          <input id="optFEnd" type="time" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+      </div>
+    </div>
+
+    <div id="optResult" class="hidden">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+        <div class="bg-white rounded-xl border p-4">
+          <div class="text-xs text-gray-500">母の連続睡眠時間</div>
+          <div class="text-3xl font-bold mt-1" id="resSleepHours">-</div>
+          <div class="text-xs" id="resSleepStatus"></div>
+        </div>
+        <div class="bg-white rounded-xl border p-4">
+          <div class="text-xs text-gray-500">父の夜間担当回数</div>
+          <div class="text-3xl font-bold mt-1" id="resFatherFeeds">-</div>
+          <div class="text-xs text-gray-500" id="resFatherFeedsSub"></div>
+        </div>
+        <div class="bg-white rounded-xl border p-4">
+          <div class="text-xs text-gray-500">提案合計量 (夜間父側)</div>
+          <div class="text-3xl font-bold mt-1" id="resTotalVol">-</div>
+          <div class="text-xs text-gray-500">母乳ストック+ミルクで対応</div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border p-4 mb-4">
+        <h3 class="font-semibold mb-2">タイムライン</h3>
+        <div id="optTimeline" class="space-y-2"></div>
+      </div>
+
+      <div class="bg-white rounded-xl border p-4 mb-4">
+        <h3 class="font-semibold mb-2">アルゴリズムの考え方</h3>
+        <div id="optExplain" class="text-sm text-gray-700 leading-relaxed"></div>
+      </div>
+
+      <div class="flex gap-2 flex-wrap">
+        <button id="optApply" class="bg-black text-white rounded-lg px-4 py-2 text-sm">カレンダーに反映</button>
+        <button id="optRerun" class="border rounded-lg px-4 py-2 text-sm">再計算</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAB (モバイル専用: クイック新規タスク) -->
+  <button id="fab" class="fab" aria-label="新しいタスクを追加">＋</button>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="view hidden">
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <h3 class="font-semibold mb-3">親の情報</h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="text-xs text-gray-500">親A 表示名</label>
+          <input id="setNameA" class="border rounded-lg px-2 py-2 text-sm w-full">
+          <label class="text-xs text-gray-500 mt-2 block">親A カラー</label>
+          <input id="setColorA" type="color" class="border rounded-lg h-10 w-full">
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">親B 表示名</label>
+          <input id="setNameB" class="border rounded-lg px-2 py-2 text-sm w-full">
+          <label class="text-xs text-gray-500 mt-2 block">親B カラー</label>
+          <input id="setColorB" type="color" class="border rounded-lg h-10 w-full">
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <h3 class="font-semibold mb-3">睡眠目標</h3>
+      <div class="flex gap-3 items-center">
+        <label class="text-sm">1日の睡眠目標時間:</label>
+        <input id="setSleepGoal" type="number" min="3" max="12" step="0.5" class="border rounded-lg px-2 py-2 text-sm w-24">
+        <span class="text-sm">時間</span>
+      </div>
+      <p class="text-xs text-gray-500 mt-2">目標を下回る日が続く場合、ダッシュボードに警告が表示されます。</p>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <h3 class="font-semibold mb-3">赤ちゃん・母乳育児設定</h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="text-xs text-gray-500">赤ちゃんの生年月日</label>
+          <input id="setBabyBirth" type="date" class="border rounded-lg px-2 py-2 text-sm w-full">
+          <p class="text-[11px] text-gray-500 mt-1">未入力なら標準値を使います。月齢で授乳間隔・量の初期値が変わります。</p>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">授乳する親</label>
+          <select id="setBF" class="border rounded-lg px-2 py-2 text-sm w-full">
+            <option value="B">親B (母)</option>
+            <option value="A">親A (母)</option>
+          </select>
+          <p class="text-[11px] text-gray-500 mt-1">最適化で直母/搾乳を担当する親。もう一方が父側(夜間哺乳瓶担当)。</p>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-3">
+        <div>
+          <label class="text-xs text-gray-500">母の就寝時刻</label>
+          <input id="setMSleep" type="time" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">母の目標起床時刻</label>
+          <input id="setMWake" type="time" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">父の夜間担当終了</label>
+          <input id="setFEnd" type="time" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">
+        <div>
+          <label class="text-xs text-gray-500">1回の安全最小量 (ml)</label>
+          <input id="setVMin" type="number" step="5" min="10" max="300" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">1回の安全最大量 (ml)</label>
+          <input id="setVMax" type="number" step="5" min="30" max="300" class="border rounded-lg px-2 py-2 text-sm w-full">
+        </div>
+      </div>
+      <p class="text-[11px] text-gray-500 mt-2">※ 最適化アルゴリズムが量を決める際のガードレールです。月齢と体重に合わせて調整してください。</p>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4 mb-4">
+      <h3 class="font-semibold mb-3">タスクカテゴリ (色 / 名前)</h3>
+      <div id="categoryList" class="space-y-2"></div>
+      <button id="addCategory" class="mt-3 text-sm border rounded-lg px-3 py-1 hover:bg-gray-50">＋ カテゴリを追加</button>
+    </div>
+
+    <div class="bg-white rounded-xl border p-4">
+      <h3 class="font-semibold mb-3">データ管理</h3>
+      <div class="flex gap-2 flex-wrap">
+        <button id="btnReset" class="bg-red-500 text-white rounded-lg px-3 py-2 text-sm">全データをリセット</button>
+        <button id="btnSample" class="bg-white border rounded-lg px-3 py-2 text-sm">サンプルデータを読み込む</button>
+      </div>
+      <p class="text-xs text-gray-500 mt-2">データはブラウザ内(localStorage)に保存されます。</p>
+    </div>
+  </section>
+</div>
+
+<!-- TASK MODAL -->
+<div id="modal" class="modal-backdrop hidden">
+  <div class="modal-card shadow-xl">
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-semibold text-lg" id="modalTitle">タスクを追加</h3>
+      <button id="modalClose" class="text-gray-400 hover:text-gray-700 text-xl leading-none">×</button>
+    </div>
+    <div class="space-y-3">
+      <div>
+        <label class="text-xs text-gray-500">タイトル</label>
+        <input id="fTitle" class="border rounded-lg px-2 py-2 text-sm w-full" placeholder="例: ミルク/お風呂/通院など">
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-xs text-gray-500">カテゴリ</label>
+          <select id="fCategory" class="border rounded-lg px-2 py-2 text-sm w-full"></select>
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">担当</label>
+          <select id="fAssignee" class="border rounded-lg px-2 py-2 text-sm w-full">
+            <option value="A">親A</option>
+            <option value="B">親B</option>
+            <option value="SHARED">共通</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div>
+          <label class="text-xs text-gray-500">開始時刻</label>
+          <input id="fStart" type="datetime-local" class="border rounded-lg px-3 py-3 text-base w-full">
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">所要時間 (分・省略可)</label>
+          <input id="fDuration" type="number" min="5" step="5" placeholder="カテゴリ既定値" class="border rounded-lg px-3 py-3 text-base w-full">
+          <p class="text-[10px] text-gray-500 mt-1">空欄なら自動判定 (例: 授乳20分/お風呂30分)</p>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-xs text-gray-500">繰り返し</label>
+          <select id="fRepeat" class="border rounded-lg px-2 py-2 text-sm w-full">
+            <option value="none">なし</option>
+            <option value="daily">毎日</option>
+            <option value="weekly">毎週</option>
+          </select>
+        </div>
+        <div class="flex items-end">
+          <label class="flex items-center gap-2 text-sm">
+            <input id="fDone" type="checkbox"> 完了
+          </label>
+        </div>
+      </div>
+      <div>
+        <label class="text-xs text-gray-500">メモ</label>
+        <textarea id="fNotes" rows="2" class="border rounded-lg px-2 py-2 text-sm w-full"></textarea>
+      </div>
+    </div>
+    <div class="flex justify-between mt-4">
+      <button id="modalDelete" class="text-red-500 text-sm hidden">削除</button>
+      <div class="flex gap-2 ml-auto">
+        <button id="modalCancel" class="border rounded-lg px-3 py-2 text-sm">キャンセル</button>
+        <button id="modalSave" class="bg-black text-white rounded-lg px-3 py-2 text-sm">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================
+//  育児タスクスケジューラー - state & logic
+// ============================================================
+const LS_KEY = "kosodate_scheduler_v1";
+
+const DEFAULT_CATEGORIES = [
+  { id: "feed",   name: "授乳/ミルク", color: "#f97316" },
+  { id: "pump",   name: "搾乳",        color: "#c084fc" },
+  { id: "diaper", name: "おむつ替え",   color: "#22c55e" },
+  { id: "sleep_kid", name: "寝かしつけ", color: "#6366f1" },
+  { id: "bath",   name: "お風呂",      color: "#06b6d4" },
+  { id: "play",   name: "遊び/散歩",   color: "#eab308" },
+  { id: "meal",   name: "離乳食/食事", color: "#f59e0b" },
+  { id: "clinic", name: "通院/予防接種", color: "#ef4444" },
+  { id: "house",  name: "家事",        color: "#64748b" },
+  { id: "work",   name: "仕事",        color: "#0f172a" },
+  { id: "private",name: "個人時間",    color: "#a855f7" },
+  { id: "other",  name: "その他",      color: "#9ca3af" },
+];
+
+const DEFAULT_STATE = {
+  settings: {
+    nameA: "パパ",
+    nameB: "ママ",
+    colorA: "#3b82f6",
+    colorB: "#ec4899",
+    sleepGoalHours: 7,
+    // 母乳育児 / 最適化設定
+    breastfeedingParent: "B",    // 授乳する親 (A/B)
+    babyBirthdate: "",           // 例: 2026-04-01
+    motherSleepStart: "22:00",   // 母の希望就寝時刻
+    motherTargetWake: "05:00",   // 母の目標起床時刻
+    fatherShiftEnd: "03:00",     // 父の夜間担当終了時刻
+    safeMinVolumeMl: 40,
+    safeMaxVolumeMl: 160,
+  },
+  categories: DEFAULT_CATEGORIES.slice(),
+  tasks: [],     // {id,title,categoryId,assignee:A|B|SHARED,start,end,done,notes,repeat}
+  sleeps: [],    // {id,parent:A|B,start,end,memo}
+  feedings: [],  // {id,time,method:"breast"|"pumped"|"formula"|"mixed",volumeMl,durationMin,side,parent,note}
+  pumpings: [],  // {id,time,volumeMl,durationMin,side,note}
+};
+
+let state = load();
+let currentView = "dashboard";
+let weekAnchor = startOfWeek(new Date());
+let editingId = null;
+let sleepChart = null, typeChart = null;
+
+// ---------- storage ----------
+function load() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return structuredClone(DEFAULT_STATE);
+    const s = JSON.parse(raw);
+    // migrate missing fields
+    s.settings = { ...DEFAULT_STATE.settings, ...(s.settings || {}) };
+    s.categories = s.categories || DEFAULT_CATEGORIES.slice();
+    s.tasks = s.tasks || [];
+    s.sleeps = s.sleeps || [];
+    s.feedings = s.feedings || [];
+    s.pumpings = s.pumpings || [];
+    // ensure 搾乳 category exists (migration from v1)
+    if (!s.categories.find(c=>c.id==="pump")){
+      s.categories.splice(1,0,{ id:"pump", name:"搾乳", color:"#c084fc" });
+    }
+    return s;
+  } catch (e) {
+    return structuredClone(DEFAULT_STATE);
+  }
+}
+function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+
+// ---------- helpers ----------
+function uid() { return Math.random().toString(36).slice(2, 10); }
+function pad(n){ return String(n).padStart(2,"0"); }
+function fmtDate(d){ return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+function fmtTime(d){ return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function fmtDT(d){ return `${fmtDate(d)}T${fmtTime(d)}`; }
+function parseDT(s){ return new Date(s); }
+function sameDay(a,b){ return fmtDate(a)===fmtDate(b); }
+function startOfDay(d){ const x=new Date(d); x.setHours(0,0,0,0); return x; }
+function endOfDay(d){ const x=new Date(d); x.setHours(23,59,59,999); return x; }
+function startOfWeek(d){ // Monday start
+  const x=startOfDay(d);
+  const day=(x.getDay()+6)%7; // Mon=0
+  x.setDate(x.getDate()-day);
+  return x;
+}
+function addDays(d,n){ const x=new Date(d); x.setDate(x.getDate()+n); return x; }
+function hoursBetween(a,b){ return Math.max(0,(b-a)/3600000); }
+function overlapHours(aStart,aEnd,bStart,bEnd){
+  const s=Math.max(aStart.getTime(),bStart.getTime());
+  const e=Math.min(aEnd.getTime(),bEnd.getTime());
+  return Math.max(0,(e-s)/3600000);
+}
+
+function expandedTasks(rangeStart, rangeEnd){
+  // expand repeating tasks within range. For single occurrence keep as is.
+  const out=[];
+  state.tasks.forEach(t=>{
+    const s=new Date(t.start), e=new Date(t.end);
+    if (t.repeat==="daily"){
+      let cur = new Date(Math.max(rangeStart.getTime(), s.getTime()));
+      cur.setHours(s.getHours(),s.getMinutes(),0,0);
+      for (let d=new Date(cur); d<=rangeEnd; d=addDays(d,1)){
+        const st=new Date(d);
+        st.setHours(s.getHours(),s.getMinutes(),0,0);
+        const en=new Date(st.getTime()+(e-s));
+        out.push({...t, start:st.toISOString(), end:en.toISOString(), _virtual:true});
+      }
+    } else if (t.repeat==="weekly"){
+      const dow = s.getDay();
+      for (let d=new Date(rangeStart); d<=rangeEnd; d=addDays(d,1)){
+        if (d.getDay()===dow && d>=startOfDay(s)){
+          const st=new Date(d);
+          st.setHours(s.getHours(),s.getMinutes(),0,0);
+          const en=new Date(st.getTime()+(e-s));
+          out.push({...t, start:st.toISOString(), end:en.toISOString(), _virtual:true});
+        }
+      }
+    } else {
+      if (e>=rangeStart && s<=rangeEnd) out.push({...t});
+    }
+  });
+  return out;
+}
+
+// カテゴリ別の既定所要時間(分)
+const CATEGORY_DEFAULT_DURATION = {
+  feed: 20, pump: 15, diaper: 5, sleep_kid: 30, bath: 30,
+  play: 60, meal: 30, clinic: 60, house: 30, work: 480,
+  private: 60, other: 30,
+};
+function defaultDuration(catId){ return CATEGORY_DEFAULT_DURATION[catId] || 30; }
+
+function catById(id){ return state.categories.find(c=>c.id===id) || {name:"その他",color:"#9ca3af"}; }
+function assigneeColor(a){
+  if (a==="A") return state.settings.colorA;
+  if (a==="B") return state.settings.colorB;
+  return "#6b7280";
+}
+function assigneeName(a){
+  if (a==="A") return state.settings.nameA;
+  if (a==="B") return state.settings.nameB;
+  return "共通";
+}
+
+// ---------- sleep computation ----------
+// Return hours of sleep attributed to a given calendar date (midnight-to-midnight).
+function sleepHoursOnDate(parent, date){
+  const s0=startOfDay(date), s1=endOfDay(date);
+  let h=0;
+  state.sleeps.filter(r=>r.parent===parent).forEach(r=>{
+    h+=overlapHours(new Date(r.start), new Date(r.end), s0, s1);
+  });
+  return h;
+}
+
+// ============================================================
+//  授乳・搾乳 予測 / 夜間シフト最適化
+// ============================================================
+
+// 赤ちゃんの月齢(日数)
+function babyAgeDays(){
+  if (!state.settings.babyBirthdate) return null;
+  const b = new Date(state.settings.babyBirthdate);
+  if (isNaN(b)) return null;
+  return Math.max(0, (new Date() - b)/86400000);
+}
+function babyStageLabel(){
+  const d = babyAgeDays();
+  if (d===null) return "未設定";
+  if (d < 28) return `新生児 (生後${Math.floor(d)}日)`;
+  if (d < 60) return `生後${Math.floor(d/30*10)/10}ヶ月`;
+  return `生後${Math.floor(d/30)}ヶ月`;
+}
+// 月齢別の基準値(サンプル不足時のフォールバック)
+function defaultIntervalH(){
+  const d = babyAgeDays();
+  if (d===null) return 3.0;
+  if (d < 14) return 2.5;
+  if (d < 60) return 3.0;
+  if (d < 120) return 3.5;
+  return 4.0;
+}
+function defaultVolumeMl(){
+  const d = babyAgeDays();
+  if (d===null) return 80;
+  if (d < 7) return 40;
+  if (d < 14) return 60;
+  if (d < 30) return 80;
+  if (d < 60) return 120;
+  if (d < 120) return 160;
+  return 180;
+}
+
+// 直近の授乳統計(重み付き平均間隔・平均量)
+function computeFeedingStats(){
+  const recent = state.feedings.slice()
+    .sort((a,b)=>new Date(b.time)-new Date(a.time))
+    .slice(0, 12);
+  const intervals = [];
+  for (let i=0; i<recent.length-1; i++){
+    const dt = (new Date(recent[i].time) - new Date(recent[i+1].time))/3600000;
+    if (dt > 0.3 && dt < 8) intervals.push(dt);
+  }
+  let avgInterval;
+  if (intervals.length >= 2){
+    // 新しいサンプルに重みを寄せた指数移動平均風
+    let sw=0, ws=0;
+    intervals.forEach((v,i)=>{ const w = Math.pow(0.8, i); sw+=v*w; ws+=w; });
+    avgInterval = ws>0 ? sw/ws : defaultIntervalH();
+  } else {
+    avgInterval = defaultIntervalH();
+  }
+  const volumes = recent.filter(r=>r.volumeMl && r.volumeMl>0).map(r=>r.volumeMl);
+  const avgVolume = volumes.length >= 2
+    ? volumes.reduce((a,b)=>a+b,0)/volumes.length
+    : defaultVolumeMl();
+  return {
+    avgInterval,
+    avgVolume,
+    sampleSize: recent.length,
+    intervalSamples: intervals.length,
+    lastFeeding: recent[0] || null,
+    confidence: Math.min(1, intervals.length / 6),
+  };
+}
+
+// 量→次回までの間隔(ml比率から推定)
+// newborn で 1ml多く飲むと ~0.015〜0.02h 程度伸びる、の非線形モデル
+function intervalFromVolume(volume, avgVolume, avgInterval){
+  const safeAvgV = Math.max(30, avgVolume);
+  const ratio = Math.max(0.4, Math.min(2.0, volume / safeAvgV));
+  // 冪0.55で飽和:過剰給餌でリニアに伸びないように
+  return avgInterval * Math.pow(ratio, 0.55);
+}
+
+// 現在以降の授乳予測リスト
+function predictNextFeedings(fromTime, horizonHours=10){
+  const stats = computeFeedingStats();
+  const out = [];
+  let t;
+  if (stats.lastFeeding){
+    const lastT = new Date(stats.lastFeeding.time);
+    const lastV = stats.lastFeeding.volumeMl || stats.avgVolume;
+    const dt = intervalFromVolume(lastV, stats.avgVolume, stats.avgInterval);
+    t = new Date(lastT.getTime() + dt*3600000);
+  } else {
+    t = new Date(fromTime);
+  }
+  if (t < fromTime) t = new Date(fromTime);
+  const end = new Date(fromTime.getTime() + horizonHours*3600000);
+  let safety = 24;
+  while (t <= end && safety-- > 0){
+    out.push({
+      time: new Date(t),
+      expectedVolumeMl: Math.round(stats.avgVolume),
+      confidence: stats.confidence,
+    });
+    t = new Date(t.getTime() + stats.avgInterval*3600000);
+  }
+  return out;
+}
+
+// 夜間タスクの最適化
+// 方針:
+// 1) 母は就寝前に直母でしっかり飲ませる(両側) → 次回予測までの時間を最大化
+// 2) 母は就寝直前に搾乳(父の夜間用ストック+胸の張り軽減で快眠)
+// 3) 父担当シフト [母就寝時刻, 父担当終了時刻] に入る予測授乳を父が搾乳ミルク/ミルクで対応
+// 4) 父の最終授乳は量を上限側に寄せ、次回予測を母の目標起床以降まで引き延ばす
+// 5) 目標起床以降の最初の授乳を母の連続睡眠ブロック終点として評価
+function optimizeNight(baseDate){
+  const s = state.settings;
+  const motherId = s.breastfeedingParent;
+  const fatherId = motherId==="A" ? "B" : "A";
+  const stats = computeFeedingStats();
+  const baseInterval = stats.avgInterval;
+  const avgVolume = stats.avgVolume;
+
+  const parseHM = (str)=>{
+    const [h,m] = String(str||"00:00").split(":").map(Number);
+    return { h: h||0, m: m||0 };
+  };
+  const ms = parseHM(s.motherSleepStart);
+  const mw = parseHM(s.motherTargetWake);
+  const fe = parseHM(s.fatherShiftEnd);
+
+  const day0 = new Date(baseDate); day0.setHours(0,0,0,0);
+  const motherSleepTime = new Date(day0);
+  motherSleepTime.setHours(ms.h, ms.m, 0, 0);
+  // 翌日扱い: 目標起床・父担当終了は就寝時刻より前なら翌日
+  const motherWake = new Date(day0);
+  motherWake.setHours(mw.h, mw.m, 0, 0);
+  if (motherWake <= motherSleepTime) motherWake.setDate(motherWake.getDate()+1);
+  const fatherShiftEnd = new Date(day0);
+  fatherShiftEnd.setHours(fe.h, fe.m, 0, 0);
+  if (fatherShiftEnd <= motherSleepTime) fatherShiftEnd.setDate(fatherShiftEnd.getDate()+1);
+
+  const plan = [];
+
+  // ----- step 1: 母の就寝前直母(就寝1時間前) -----
+  const prefeed = new Date(motherSleepTime.getTime() - 60*60000);
+  const prefeedVol = avgVolume * 1.15; // 両側しっかり → 実質量多め想定
+  plan.push({
+    time: prefeed, parent: motherId, method: "breast", side: "LR",
+    title: "就寝前の直接授乳(両側・しっかり)",
+    reason: "就寝直前に赤ちゃんを満腹に → 次回予測までの時間を最大化",
+    expectedVolumeMl: Math.round(prefeedVol),
+  });
+  // ----- step 2: 母の搾乳(就寝直前) -----
+  plan.push({
+    time: new Date(motherSleepTime.getTime() - 15*60000),
+    parent: motherId, method: "pump", side: "LR",
+    title: "就寝直前の搾乳(父の夜間ストック用)",
+    reason: "胸の張り軽減で母の入眠の質を上げる+父の夜間授乳用母乳を確保",
+    expectedVolumeMl: Math.round(avgVolume),
+  });
+
+  // ----- step 3: 父シフト内の授乳を予測して配置 -----
+  // 次回授乳予測(就寝前直母から)
+  let t = new Date(prefeed.getTime() + intervalFromVolume(prefeedVol, avgVolume, baseInterval)*3600000);
+  let fatherFeeds = 0;
+  let fatherTotalMl = 0;
+  const fatherEvents = [];
+  let safety = 8;
+
+  while (t < fatherShiftEnd && safety-- > 0){
+    // 最後のシフト内授乳かを判定: 平均量で次に進めた時刻が fatherShiftEnd を超えるか
+    const nextAtAvg = new Date(t.getTime() + intervalFromVolume(avgVolume, avgVolume, baseInterval)*3600000);
+    const isLast = nextAtAvg >= fatherShiftEnd;
+
+    // 量決定アルゴリズム:
+    //   - 通常シフト中は平均量+5%(新生児で無理のない範囲)
+    //   - 最終シフトは「次回が motherWake 以降になる最小量」を探索(線形サーチ)
+    let vol = Math.min(avgVolume * 1.05, s.safeMaxVolumeMl);
+    if (isLast){
+      const needH = (motherWake - t) / 3600000; // 必要間隔(h)
+      // 必要な間隔 needH を実現する量を逆算: needH = baseInterval*(v/avg)^0.55 → v = avg*(needH/base)^(1/0.55)
+      let requiredVol = avgVolume * Math.pow(Math.max(needH,0.5) / baseInterval, 1/0.55);
+      requiredVol = Math.min(s.safeMaxVolumeMl, Math.max(s.safeMinVolumeMl, requiredVol));
+      // 過度な増量は避ける(新生児で +60%上限)
+      vol = Math.min(requiredVol, avgVolume * 1.6, s.safeMaxVolumeMl);
+    }
+    vol = Math.round(vol/5)*5; // 5ml刻み
+
+    fatherEvents.push({
+      time: new Date(t), parent: fatherId, method: "bottle",
+      title: isLast ? "父の最終授乳(多め・引き延ばし)" : "父の夜間授乳",
+      reason: isLast
+        ? `次回予測が母の目標起床(${s.motherTargetWake})以降になるよう量を調整。${Math.round(vol)}mlで予測間隔 ${intervalFromVolume(vol,avgVolume,baseInterval).toFixed(1)}h`
+        : `搾乳ストック or ミルクで対応(父担当シフト内)。予測間隔 ${intervalFromVolume(vol,avgVolume,baseInterval).toFixed(1)}h`,
+      expectedVolumeMl: Math.round(vol),
+      isLastFatherFeed: isLast,
+    });
+    fatherFeeds++;
+    fatherTotalMl += vol;
+    const dt = intervalFromVolume(vol, avgVolume, baseInterval);
+    t = new Date(t.getTime() + dt*3600000);
+    if (isLast) break;
+  }
+
+  plan.push(...fatherEvents);
+
+  // ----- step 4: 母の朝一授乳 -----
+  let nextMotherFeed;
+  if (t < motherWake){
+    // 父の増量でも目標に届かない → 警告
+    nextMotherFeed = {
+      time: new Date(t), parent: motherId, method: "breast",
+      title: `早朝授乳 (目標起床より${Math.round((motherWake-t)/60000)}分早い)`,
+      reason: "父の最終量上限でも次回が目標起床前。別日/ミルク併用/搾乳量見直しを検討。",
+      expectedVolumeMl: Math.round(avgVolume),
+      warning: true,
+    };
+  } else {
+    nextMotherFeed = {
+      time: new Date(Math.max(t.getTime(), motherWake.getTime())),
+      parent: motherId, method: "breast",
+      title: "朝の直接授乳(母起床)",
+      reason: "目標起床以降の最初の授乳。母の連続睡眠ブロック終点。",
+      expectedVolumeMl: Math.round(avgVolume),
+    };
+  }
+  plan.push(nextMotherFeed);
+
+  const motherSleepHours = (nextMotherFeed.time - motherSleepTime)/3600000;
+
+  // 並べ替え
+  plan.sort((a,b)=>a.time - b.time);
+
+  return {
+    plan,
+    metrics: {
+      motherSleepHours,
+      baseInterval,
+      avgVolume,
+      fatherFeeds,
+      fatherTotalMl,
+      targetMet: motherSleepHours >= s.sleepGoalHours - 0.25,
+      confidence: stats.confidence,
+      sampleSize: stats.sampleSize,
+    },
+    schedule: { motherSleepTime, motherWake, fatherShiftEnd, motherId, fatherId },
+  };
+}
+
+// プランをカレンダーのタスクに反映
+function applyPlanToCalendar(result){
+  const existingIds = new Set();
+  result.plan.forEach(p=>{
+    const start = new Date(p.time);
+    let end, catId;
+    if (p.method === "breast" || p.method === "bottle"){
+      end = new Date(start.getTime() + 20*60000);
+      catId = "feed";
+    } else if (p.method === "pump"){
+      end = new Date(start.getTime() + 15*60000);
+      catId = "pump";
+    } else {
+      end = new Date(start.getTime() + 15*60000);
+      catId = "feed";
+    }
+    if (!state.categories.find(c=>c.id===catId)){
+      state.categories.push({id:catId,name:catId,color:"#9ca3af"});
+    }
+    const titleSuffix = p.expectedVolumeMl ? ` (${p.expectedVolumeMl}ml)` : "";
+    const task = {
+      id: uid(),
+      title: "[最適化] " + p.title + titleSuffix,
+      categoryId: catId,
+      assignee: p.parent,
+      start: start.toISOString(),
+      end: end.toISOString(),
+      repeat: "none",
+      done: false,
+      notes: p.reason + (p.warning ? "\n\n⚠️ 要調整" : ""),
+    };
+    state.tasks.push(task);
+    existingIds.add(task.id);
+  });
+  // 母の睡眠ブロックを自動記録
+  const { motherSleepTime, motherWake, motherId } = result.schedule;
+  state.sleeps.push({
+    id: uid(), parent: motherId,
+    start: motherSleepTime.toISOString(),
+    end: motherWake.toISOString(),
+    memo: `[最適化] 目標連続睡眠ブロック (${result.metrics.motherSleepHours.toFixed(1)}h)`,
+  });
+  save();
+}
+
+// ---------- rendering ----------
+function render(){
+  // toggle views
+  document.querySelectorAll(".view").forEach(v=>v.classList.add("hidden"));
+  document.getElementById("view-"+currentView).classList.remove("hidden");
+  document.querySelectorAll(".tab").forEach(t=>{
+    t.classList.toggle("tab-active", t.dataset.tab===currentView);
+  });
+
+  if (currentView==="dashboard") renderDashboard();
+  if (currentView==="calendar")  renderCalendar();
+  if (currentView==="tasks")     renderTasks();
+  if (currentView==="sleep")     renderSleep();
+  if (currentView==="feeding")   renderFeeding();
+  if (currentView==="optimizer") renderOptimizer();
+  if (currentView==="settings")  renderSettings();
+
+  renderAlerts();
+}
+
+function renderAlerts(){
+  const bar=document.getElementById("alertBar");
+  const msgs=[];
+  const goal=state.settings.sleepGoalHours;
+  ["A","B"].forEach(p=>{
+    let below=0;
+    for (let i=1;i<=3;i++){
+      const d=addDays(new Date(),-i);
+      if (sleepHoursOnDate(p,d) < goal-1) below++;
+    }
+    if (below>=2){
+      msgs.push(`⚠️ ${assigneeName(p)}さんの睡眠が直近で目標(${goal}h)を下回っています。役割分担の見直しを検討しましょう。`);
+    }
+  });
+  // today overload
+  const t0=startOfDay(new Date()), t1=endOfDay(new Date());
+  const list=expandedTasks(t0,t1);
+  const hA=list.filter(x=>x.assignee==="A").reduce((a,x)=>a+hoursBetween(new Date(x.start),new Date(x.end)),0);
+  const hB=list.filter(x=>x.assignee==="B").reduce((a,x)=>a+hoursBetween(new Date(x.start),new Date(x.end)),0);
+  if (hA-hB>4) msgs.push(`⚖️ 今日は${assigneeName("A")}側の負担が偏っています(${hA.toFixed(1)}h vs ${hB.toFixed(1)}h)。`);
+  if (hB-hA>4) msgs.push(`⚖️ 今日は${assigneeName("B")}側の負担が偏っています(${hB.toFixed(1)}h vs ${hA.toFixed(1)}h)。`);
+
+  if (msgs.length){
+    bar.className="mb-4 space-y-1";
+    bar.innerHTML = msgs.map(m=>`<div class="bg-yellow-50 border border-yellow-200 text-yellow-900 px-3 py-2 rounded-lg text-sm">${m}</div>`).join("");
+    bar.classList.remove("hidden");
+  } else {
+    bar.classList.add("hidden");
+    bar.innerHTML="";
+  }
+}
+
+// ---------- dashboard ----------
+function renderDashboard(){
+  const today = new Date();
+  document.getElementById("todayLabel").textContent = `${fmtDate(today)} (${["日","月","火","水","木","金","土"][today.getDay()]})`;
+  document.getElementById("sleepGoal").textContent = state.settings.sleepGoalHours;
+  document.getElementById("labelA").textContent = state.settings.nameA;
+  document.getElementById("labelB").textContent = state.settings.nameB;
+
+  // today tasks
+  const todays = expandedTasks(startOfDay(today), endOfDay(today))
+    .sort((a,b)=> new Date(a.start)-new Date(b.start));
+  document.getElementById("sumTodayTotal").textContent = todays.length;
+  document.getElementById("sumTodayA").textContent = `${state.settings.nameA}: ${todays.filter(t=>t.assignee==="A").length}`;
+  document.getElementById("sumTodayB").textContent = `${state.settings.nameB}: ${todays.filter(t=>t.assignee==="B").length}`;
+  document.getElementById("sumTodayShared").textContent = `共通: ${todays.filter(t=>t.assignee==="SHARED").length}`;
+
+  // today list
+  const list=document.getElementById("todayList");
+  list.innerHTML = todays.length ? todays.map(t=>{
+    const c=catById(t.categoryId);
+    const done = t.done ? "line-through text-gray-400":"";
+    return `<div class="py-2 flex items-center gap-2 ${done}">
+      <span class="w-2 h-6 rounded" style="background:${c.color}"></span>
+      <div class="flex-1">
+        <div class="text-sm font-medium">${escapeHtml(t.title)||c.name}</div>
+        <div class="text-xs text-gray-500">${fmtTime(new Date(t.start))} - ${fmtTime(new Date(t.end))} · ${c.name}</div>
+      </div>
+      <span class="badge" style="background:${assigneeColor(t.assignee)};color:#fff">${assigneeName(t.assignee)}</span>
+    </div>`;
+  }).join("") : `<div class="py-4 text-sm text-gray-400">今日は登録されたタスクがありません。</div>`;
+
+  // sleep yesterday
+  const y = addDays(today,-1);
+  const hA = sleepHoursOnDate("A", y);
+  const hB = sleepHoursOnDate("B", y);
+  const goal = state.settings.sleepGoalHours;
+  document.getElementById("sleepA").textContent = hA.toFixed(1)+"h";
+  document.getElementById("sleepB").textContent = hB.toFixed(1)+"h";
+  document.getElementById("sleepAStatus").textContent = hA>=goal? "✅ 目標達成" : hA>=goal-1? "△ あと少し":"⚠️ 不足";
+  document.getElementById("sleepBStatus").textContent = hB>=goal? "✅ 目標達成" : hB>=goal-1? "△ あと少し":"⚠️ 不足";
+  document.getElementById("sleepAStatus").style.color = hA>=goal? "var(--ok)": hA>=goal-1? "var(--warn)":"var(--danger)";
+  document.getElementById("sleepBStatus").style.color = hB>=goal? "var(--ok)": hB>=goal-1? "var(--warn)":"var(--danger)";
+
+  // weekly balance
+  const ws=startOfWeek(today), we=endOfDay(addDays(ws,6));
+  const weekly=expandedTasks(ws,we);
+  const wA=weekly.filter(t=>t.assignee==="A").reduce((a,t)=>a+hoursBetween(new Date(t.start),new Date(t.end)),0);
+  const wB=weekly.filter(t=>t.assignee==="B").reduce((a,t)=>a+hoursBetween(new Date(t.start),new Date(t.end)),0);
+  const total=Math.max(wA+wB,0.001);
+  const pa=Math.round(wA/total*100), pb=100-pa;
+  document.getElementById("balA").style.width=pa+"%";
+  document.getElementById("balB").style.width=pb+"%";
+  document.getElementById("balALabel").textContent=`${state.settings.nameA} ${pa}% (${wA.toFixed(1)}h)`;
+  document.getElementById("balBLabel").textContent=`${state.settings.nameB} ${pb}% (${wB.toFixed(1)}h)`;
+  const diff=Math.abs(pa-pb);
+  document.getElementById("balMsg").textContent = diff<=10 ? "✅ バランス良好です。" : diff<=25 ? "△ やや偏りあり。" : "⚠️ 偏りが大きいです。共有を検討しましょう。";
+
+  // chart: last 7 days sleep
+  const labels=[], dataA=[], dataB=[];
+  for (let i=6;i>=0;i--){
+    const d=addDays(today,-i);
+    labels.push(`${d.getMonth()+1}/${d.getDate()}`);
+    dataA.push(+sleepHoursOnDate("A",d).toFixed(2));
+    dataB.push(+sleepHoursOnDate("B",d).toFixed(2));
+  }
+  const ctx=document.getElementById("sleepChart").getContext("2d");
+  if (sleepChart) sleepChart.destroy();
+  sleepChart=new Chart(ctx,{
+    type:"bar",
+    data:{ labels, datasets:[
+      {label:state.settings.nameA,data:dataA,backgroundColor:state.settings.colorA},
+      {label:state.settings.nameB,data:dataB,backgroundColor:state.settings.colorB},
+      {label:"目標",type:"line",data:labels.map(()=>goal),borderColor:"#9ca3af",borderDash:[4,4],pointRadius:0,fill:false}
+    ]},
+    options:{ responsive:true, maintainAspectRatio:false,
+      scales:{ y:{ beginAtZero:true, suggestedMax: Math.max(10,goal+2) } },
+      plugins:{ legend:{ position:"bottom", labels:{ boxWidth:10 } } }
+    }
+  });
+
+  // chart: types distribution
+  const catCount={};
+  weekly.forEach(t=>{
+    const c=catById(t.categoryId);
+    catCount[c.name] = (catCount[c.name]||0) + hoursBetween(new Date(t.start),new Date(t.end));
+  });
+  const tlabels=Object.keys(catCount);
+  const tdata=Object.values(catCount).map(v=>+v.toFixed(2));
+  const tcolors=tlabels.map(n=>{
+    const c=state.categories.find(x=>x.name===n);
+    return c?c.color:"#9ca3af";
+  });
+  const tctx=document.getElementById("typeChart").getContext("2d");
+  if (typeChart) typeChart.destroy();
+  if (tlabels.length===0){
+    typeChart=new Chart(tctx,{type:"doughnut",data:{labels:["データなし"],datasets:[{data:[1],backgroundColor:["#e5e7eb"]}]},options:{plugins:{legend:{position:"bottom",labels:{boxWidth:10}}}}});
+  } else {
+    typeChart=new Chart(tctx,{
+      type:"doughnut",
+      data:{labels:tlabels,datasets:[{data:tdata,backgroundColor:tcolors}]},
+      options:{responsive:true,plugins:{legend:{position:"bottom",labels:{boxWidth:10,font:{size:10}}}}}
+    });
+  }
+}
+
+// ---------- calendar ----------
+function renderCalendar(){
+  document.getElementById("legendA").textContent=state.settings.nameA;
+  document.getElementById("legendB").textContent=state.settings.nameB;
+  const ws=weekAnchor, we=addDays(ws,6);
+  document.getElementById("weekLabel").textContent =
+    `${fmtDate(ws)} 〜 ${fmtDate(we)}`;
+
+  const root=document.getElementById("calRoot");
+  const hours=Array.from({length:24},(_,i)=>i);
+  const dayLabels=["月","火","水","木","金","土","日"];
+
+  // header row
+  let html=`<div class="cal-grid">`;
+  html+=`<div class="cal-header">時刻</div>`;
+  for (let i=0;i<7;i++){
+    const d=addDays(ws,i);
+    const isToday=sameDay(d,new Date());
+    html+=`<div class="cal-header ${isToday?"today-col":""}">${dayLabels[i]} ${d.getMonth()+1}/${d.getDate()}</div>`;
+  }
+  // body: one big column per day with absolute positioned events
+  html+=`<div>`; // time column start (placeholder)
+  hours.forEach(h=>{
+    html+=`<div class="cal-time" style="height:40px;border-bottom:1px solid #f1f5f9">${pad(h)}:00</div>`;
+  });
+  html+=`</div>`;
+
+  // Build events per day
+  const events = expandedTasks(startOfDay(ws), endOfDay(we));
+  const sleepAsEvents = state.sleeps.map(r=>({
+    id:"sleep-"+r.id, title:`😴 ${assigneeName(r.parent)}の睡眠`, categoryId:"__sleep",
+    assignee:r.parent, start:r.start, end:r.end, done:true, _sleep:true, memo:r.memo
+  }));
+
+  const allByDay = {};
+  for (let i=0;i<7;i++){ allByDay[i]=[]; }
+  [...events, ...sleepAsEvents].forEach(ev=>{
+    const s=new Date(ev.start), e=new Date(ev.end);
+    // map to each day it spans within the week
+    for (let i=0;i<7;i++){
+      const dayStart=addDays(ws,i); dayStart.setHours(0,0,0,0);
+      const dayEnd=new Date(dayStart); dayEnd.setHours(23,59,59,999);
+      if (e<dayStart || s>dayEnd) continue;
+      const ss=new Date(Math.max(s,dayStart));
+      const ee=new Date(Math.min(e,dayEnd));
+      allByDay[i].push({...ev, _ds:ss, _de:ee});
+    }
+  });
+
+  for (let i=0;i<7;i++){
+    const d=addDays(ws,i);
+    const isToday=sameDay(d,new Date());
+    html+=`<div class="cal-day-col ${isToday?"today-col":""}" style="height:${24*40}px;position:relative" data-day="${i}">`;
+    // hour lines
+    hours.forEach(h=>{
+      html+=`<div style="height:40px;border-bottom:1px solid #f1f5f9"></div>`;
+    });
+    // events
+    allByDay[i].forEach(ev=>{
+      const top = (ev._ds.getHours()+ev._ds.getMinutes()/60)*40;
+      const hrs = (ev._de-ev._ds)/3600000;
+      const height=Math.max(18, hrs*40-2);
+      let bg;
+      if (ev._sleep) bg = "var(--sleep)";
+      else if (ev.assignee==="A") bg=state.settings.colorA;
+      else if (ev.assignee==="B") bg=state.settings.colorB;
+      else bg="#64748b";
+      const cat = catById(ev.categoryId);
+      const title = ev.title || cat.name || "";
+      const done = ev.done ? "opacity:.55;text-decoration:line-through;" : "";
+      html+=`<div class="event" style="top:${top}px;height:${height}px;background:${bg};${done}" data-evt='${encodeURIComponent(JSON.stringify({id:ev.id,virtual:!!ev._virtual,sleep:!!ev._sleep}))}'>
+        <div style="font-weight:600">${escapeHtml(title)}</div>
+        <div style="opacity:.85">${fmtTime(ev._ds)}-${fmtTime(ev._de)}</div>
+      </div>`;
+    });
+    html+=`</div>`;
+  }
+  html+=`</div>`;
+  root.innerHTML=html;
+
+  // event click => open
+  root.querySelectorAll(".event").forEach(el=>{
+    el.addEventListener("click",()=>{
+      const info=JSON.parse(decodeURIComponent(el.dataset.evt));
+      if (info.sleep) { currentView="sleep"; render(); return; }
+      const t = state.tasks.find(x=>x.id===info.id);
+      if (t) openModal(t);
+    });
+  });
+
+  // click empty area => add
+  root.querySelectorAll(".cal-day-col").forEach(col=>{
+    col.addEventListener("click",(e)=>{
+      if (e.target.classList.contains("event") || e.target.closest(".event")) return;
+      const rect=col.getBoundingClientRect();
+      const y=e.clientY-rect.top;
+      const hour=Math.max(0,Math.min(23,Math.floor(y/40)));
+      const i=+col.dataset.day;
+      const d=addDays(weekAnchor,i); d.setHours(hour,0,0,0);
+      openModal({start:d.toISOString()});
+    });
+  });
+}
+
+// ---------- tasks list ----------
+function renderTasks(){
+  // populate category filter
+  const fc=document.getElementById("filterCategory");
+  const cur=fc.value;
+  fc.innerHTML = `<option value="">カテゴリ: 全て</option>` +
+    state.categories.map(c=>`<option value="${c.id}">${c.name}</option>`).join("");
+  fc.value=cur;
+
+  const fa=document.getElementById("filterAssignee").value;
+  const fcat=fc.value;
+  const q=(document.getElementById("filterSearch").value||"").toLowerCase();
+  const tasks = state.tasks.slice().sort((a,b)=>new Date(a.start)-new Date(b.start));
+  const root=document.getElementById("taskList");
+  const filtered = tasks.filter(t=>{
+    if (fa && t.assignee!==fa) return false;
+    if (fcat && t.categoryId!==fcat) return false;
+    if (q && !(t.title||"").toLowerCase().includes(q) && !(t.notes||"").toLowerCase().includes(q)) return false;
+    return true;
+  });
+  root.innerHTML = filtered.length ? filtered.map(t=>{
+    const c=catById(t.categoryId);
+    return `<div class="bg-white border rounded-xl p-3 flex items-center gap-3">
+      <input type="checkbox" data-toggle="${t.id}" ${t.done?"checked":""} class="w-4 h-4">
+      <span class="w-1 h-8 rounded" style="background:${c.color}"></span>
+      <div class="flex-1">
+        <div class="text-sm font-semibold ${t.done?"line-through text-gray-400":""}">${escapeHtml(t.title)||c.name}</div>
+        <div class="text-xs text-gray-500">${fmtDate(new Date(t.start))} ${fmtTime(new Date(t.start))}-${fmtTime(new Date(t.end))} · ${c.name} · ${t.repeat!=="none"?"🔁 ":""}${assigneeName(t.assignee)}</div>
+      </div>
+      <button class="text-sm border rounded-lg px-2 py-1" data-edit="${t.id}">編集</button>
+    </div>`;
+  }).join("") : `<div class="text-sm text-gray-400 py-4">該当するタスクがありません。</div>`;
+
+  root.querySelectorAll("[data-edit]").forEach(b=>{
+    b.onclick=()=>{
+      const t=state.tasks.find(x=>x.id===b.dataset.edit);
+      if (t) openModal(t);
+    };
+  });
+  root.querySelectorAll("[data-toggle]").forEach(b=>{
+    b.onchange=()=>{
+      const t=state.tasks.find(x=>x.id===b.dataset.toggle);
+      if (t){ t.done=b.checked; save(); render(); }
+    };
+  });
+}
+
+// ---------- sleep ----------
+function renderSleep(){
+  const sel=document.getElementById("sleepParent");
+  sel.innerHTML = `<option value="A">${state.settings.nameA}</option><option value="B">${state.settings.nameB}</option>`;
+  const now=new Date();
+  const yest = addDays(now,-1);
+  if (!document.getElementById("sleepStart").value){
+    const s=new Date(yest); s.setHours(23,0,0,0);
+    const e=new Date(now); e.setHours(6,0,0,0);
+    document.getElementById("sleepStart").value=fmtDT(s);
+    document.getElementById("sleepEnd").value=fmtDT(e);
+  }
+  const list=document.getElementById("sleepList");
+  const sorted=state.sleeps.slice().sort((a,b)=>new Date(b.start)-new Date(a.start));
+  list.innerHTML = sorted.length ? sorted.map(r=>{
+    const s=new Date(r.start), e=new Date(r.end);
+    const h=hoursBetween(s,e).toFixed(2);
+    return `<div class="py-2 flex items-center gap-2">
+      <span class="badge" style="background:${assigneeColor(r.parent)};color:#fff">${assigneeName(r.parent)}</span>
+      <div class="flex-1">
+        <div class="text-sm">${fmtDate(s)} ${fmtTime(s)} → ${fmtDate(e)} ${fmtTime(e)} <span class="text-gray-500 ml-2">(${h}h)</span></div>
+        <div class="text-xs text-gray-500">${escapeHtml(r.memo||"")}</div>
+      </div>
+      <button data-del="${r.id}" class="text-sm text-red-500">削除</button>
+    </div>`;
+  }).join("") : `<div class="text-sm text-gray-400 py-4">睡眠記録がありません。</div>`;
+
+  list.querySelectorAll("[data-del]").forEach(b=>{
+    b.onclick=()=>{
+      state.sleeps = state.sleeps.filter(x=>x.id!==b.dataset.del);
+      save(); render();
+    };
+  });
+}
+
+// ---------- feeding log ----------
+let feedingPatternChart = null;
+function renderFeeding(){
+  // select options dependent on parent names
+  const feP = document.getElementById("feParent");
+  feP.innerHTML = `<option value="B">${state.settings.nameB}</option><option value="A">${state.settings.nameA}</option>`;
+  // 授乳する親を先頭(既定)に
+  feP.value = state.settings.breastfeedingParent;
+
+  // 日時デフォルト値
+  const now = new Date();
+  if (!document.getElementById("feTime").value){
+    document.getElementById("feTime").value = fmtDT(now);
+  }
+  if (!document.getElementById("puTime").value){
+    document.getElementById("puTime").value = fmtDT(now);
+  }
+
+  const stats = computeFeedingStats();
+  document.getElementById("fdAvgInterval").textContent = `${stats.avgInterval.toFixed(1)} h`;
+  document.getElementById("fdAvgIntervalSub").textContent = stats.intervalSamples>=2
+    ? `直近${stats.intervalSamples}サンプル`
+    : `サンプル不足 → 月齢デフォルト ${defaultIntervalH()}h`;
+  document.getElementById("fdAvgVolume").textContent = `${Math.round(stats.avgVolume)} ml`;
+  document.getElementById("fdAvgVolumeSub").textContent = stats.sampleSize>=2
+    ? `直近${stats.sampleSize}件から算出`
+    : `月齢デフォルト ${defaultVolumeMl()}ml`;
+  const preds = predictNextFeedings(new Date(), 6);
+  if (preds.length && stats.lastFeeding){
+    const next = preds[0];
+    const mins = Math.round((next.time - new Date())/60000);
+    document.getElementById("fdNextPred").textContent = mins > 0 ? `${fmtTime(next.time)} (あと${mins}分)` : `間もなく`;
+    document.getElementById("fdNextPredSub").textContent = `信頼度 ${Math.round(stats.confidence*100)}% · 予測量 ${next.expectedVolumeMl}ml`;
+  } else {
+    document.getElementById("fdNextPred").textContent = "-";
+    document.getElementById("fdNextPredSub").textContent = "授乳ログを追加すると予測します";
+  }
+
+  // feeding list
+  const feList = document.getElementById("feList");
+  const feSorted = state.feedings.slice().sort((a,b)=>new Date(b.time)-new Date(a.time));
+  feList.innerHTML = feSorted.length ? feSorted.map(f=>{
+    const methodLabel = {breast:"直母",pumped:"搾母乳",formula:"ミルク",mixed:"混合"}[f.method] || f.method;
+    const sideLabel = f.side ? ({L:"左",R:"右",LR:"両側"}[f.side]||"") : "";
+    return `<div class="py-2 flex items-center gap-2 text-sm">
+      <span class="badge" style="background:${assigneeColor(f.parent)};color:#fff">${assigneeName(f.parent)}</span>
+      <span class="badge bg-orange-100 text-orange-700">${methodLabel}${sideLabel?" "+sideLabel:""}</span>
+      <div class="flex-1">
+        <div>${fmtDate(new Date(f.time))} ${fmtTime(new Date(f.time))} ${f.volumeMl?`· ${f.volumeMl}ml`:""} ${f.durationMin?`· ${f.durationMin}分`:""}</div>
+        <div class="text-xs text-gray-500">${escapeHtml(f.note||"")}</div>
+      </div>
+      <button data-delfe="${f.id}" class="text-red-500 text-xs">削除</button>
+    </div>`;
+  }).join("") : `<div class="text-sm text-gray-400 py-4">授乳ログがありません。</div>`;
+  feList.querySelectorAll("[data-delfe]").forEach(b=>{
+    b.onclick=()=>{ state.feedings = state.feedings.filter(x=>x.id!==b.dataset.delfe); save(); render(); };
+  });
+
+  // pumping list
+  const puList = document.getElementById("puList");
+  const puSorted = state.pumpings.slice().sort((a,b)=>new Date(b.time)-new Date(a.time));
+  puList.innerHTML = puSorted.length ? puSorted.map(p=>{
+    const sideLabel = p.side ? ({L:"左",R:"右",LR:"両側"}[p.side]||"") : "";
+    return `<div class="py-2 flex items-center gap-2 text-sm">
+      <span class="badge bg-purple-100 text-purple-700">搾乳${sideLabel?" "+sideLabel:""}</span>
+      <div class="flex-1">
+        <div>${fmtDate(new Date(p.time))} ${fmtTime(new Date(p.time))} ${p.volumeMl?`· ${p.volumeMl}ml`:""} ${p.durationMin?`· ${p.durationMin}分`:""}</div>
+        <div class="text-xs text-gray-500">${escapeHtml(p.note||"")}</div>
+      </div>
+      <button data-delpu="${p.id}" class="text-red-500 text-xs">削除</button>
+    </div>`;
+  }).join("") : `<div class="text-sm text-gray-400 py-4">搾乳ログがありません。</div>`;
+  puList.querySelectorAll("[data-delpu]").forEach(b=>{
+    b.onclick=()=>{ state.pumpings = state.pumpings.filter(x=>x.id!==b.dataset.delpu); save(); render(); };
+  });
+
+  // pattern chart: last 48h, each feed as a bar at hour-of-day
+  const since = new Date(Date.now() - 48*3600000);
+  const pts = state.feedings.filter(f=>new Date(f.time)>=since).map(f=>({
+    x: new Date(f.time), y: f.volumeMl||defaultVolumeMl()
+  })).sort((a,b)=>a.x-b.x);
+  const ctx = document.getElementById("feedingPatternChart").getContext("2d");
+  if (feedingPatternChart) feedingPatternChart.destroy();
+  feedingPatternChart = new Chart(ctx,{
+    type:"bar",
+    data:{
+      labels: pts.map(p=>`${p.x.getMonth()+1}/${p.x.getDate()} ${pad(p.x.getHours())}:${pad(p.x.getMinutes())}`),
+      datasets:[{label:"授乳量(ml)", data: pts.map(p=>p.y), backgroundColor:"#f97316"}]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      scales:{ y:{beginAtZero:true} },
+      plugins:{ legend:{display:false} }
+    }
+  });
+}
+
+// ---------- optimizer ----------
+let lastOptResult = null;
+function renderOptimizer(){
+  // fill param defaults
+  const s = state.settings;
+  if (!document.getElementById("optDate").value){
+    document.getElementById("optDate").value = fmtDate(new Date());
+  }
+  document.getElementById("optMSleep").value = s.motherSleepStart;
+  document.getElementById("optMWake").value = s.motherTargetWake;
+  document.getElementById("optFEnd").value = s.fatherShiftEnd;
+
+  document.getElementById("optBabyAge").textContent = babyStageLabel();
+  const stats = computeFeedingStats();
+  document.getElementById("optInterval").textContent = `${stats.avgInterval.toFixed(1)} h`;
+  document.getElementById("optIntervalSub").textContent =
+    stats.intervalSamples>=2 ? `直近${stats.intervalSamples}間隔サンプル` : `月齢デフォルト値`;
+  document.getElementById("optVolume").textContent = `${Math.round(stats.avgVolume)} ml`;
+  document.getElementById("optVolumeSub").textContent =
+    stats.sampleSize>=2 ? `${stats.sampleSize}件から算出` : `月齢デフォルト値`;
+
+  const preds = predictNextFeedings(new Date(), 6);
+  if (preds.length){
+    const next = preds[0];
+    const mins = Math.round((next.time - new Date())/60000);
+    document.getElementById("optNext").textContent = mins>0 ? `${fmtTime(next.time)}` : `間もなく`;
+    document.getElementById("optNextSub").textContent =
+      `あと${mins}分 / 予測量 ${next.expectedVolumeMl}ml / 信頼度 ${Math.round(stats.confidence*100)}%`;
+  } else {
+    document.getElementById("optNext").textContent = "-";
+    document.getElementById("optNextSub").textContent = "授乳記録を追加すると予測します";
+  }
+}
+
+function displayOptResult(result){
+  lastOptResult = result;
+  document.getElementById("optResult").classList.remove("hidden");
+  const m = result.metrics;
+  const el = document.getElementById("resSleepHours");
+  el.textContent = `${m.motherSleepHours.toFixed(1)} h`;
+  const statusEl = document.getElementById("resSleepStatus");
+  if (m.targetMet){
+    statusEl.textContent = `✅ 目標 ${state.settings.sleepGoalHours}h を達成`;
+    statusEl.style.color = "var(--ok)";
+  } else {
+    statusEl.textContent = `⚠️ 目標 ${state.settings.sleepGoalHours}h に ${(state.settings.sleepGoalHours-m.motherSleepHours).toFixed(1)}h 不足`;
+    statusEl.style.color = "var(--warn)";
+  }
+  document.getElementById("resFatherFeeds").textContent = `${m.fatherFeeds}回`;
+  document.getElementById("resFatherFeedsSub").textContent = `父担当シフト内の授乳`;
+  document.getElementById("resTotalVol").textContent = `${m.fatherTotalMl} ml`;
+
+  // timeline
+  const tl = document.getElementById("optTimeline");
+  tl.innerHTML = result.plan.map(p=>{
+    const bg = p.method==="pump" ? "#c084fc"
+             : p.parent===result.schedule.motherId ? state.settings[result.schedule.motherId==="A"?"colorA":"colorB"]
+             : state.settings[result.schedule.fatherId==="A"?"colorA":"colorB"];
+    const methodLabel = {breast:"直母",bottle:"哺乳瓶",pump:"搾乳",formula:"ミルク"}[p.method] || p.method;
+    const pname = assigneeName(p.parent);
+    const warn = p.warning ? ` <span class="badge bg-red-100 text-red-700">⚠️</span>` : "";
+    return `<div class="flex gap-3 items-start border-l-4 pl-3 py-2" style="border-color:${bg}">
+      <div class="font-mono text-sm w-24 flex-shrink-0">${fmtTime(p.time)}</div>
+      <div class="flex-1">
+        <div class="font-semibold text-sm">${escapeHtml(p.title)}${warn}</div>
+        <div class="text-xs text-gray-600">
+          <span class="badge" style="background:${bg};color:#fff">${pname}</span>
+          <span class="ml-1">${methodLabel}</span>
+          ${p.expectedVolumeMl?`<span class="ml-1">· ${p.expectedVolumeMl}ml</span>`:""}
+        </div>
+        <div class="text-xs text-gray-500 mt-1">${escapeHtml(p.reason||"")}</div>
+      </div>
+    </div>`;
+  }).join("");
+
+  // explain
+  const ex = document.getElementById("optExplain");
+  const motherName = assigneeName(result.schedule.motherId);
+  const fatherName = assigneeName(result.schedule.fatherId);
+  ex.innerHTML = `
+    <ol class="list-decimal ml-5 space-y-1">
+      <li><b>就寝前に${motherName}が直母(両側)でしっかり授乳</b> → 飲量↑で次回予測時刻を${state.settings.motherSleepStart}以降に押し出し。</li>
+      <li><b>就寝直前に搾乳</b>して父の夜間ストックを確保(+胸の張り軽減で入眠の質を上げる)。</li>
+      <li><b>${state.settings.motherSleepStart}〜${state.settings.fatherShiftEnd}は${fatherName}が哺乳瓶で対応</b>。
+        予測間隔モデル <code>Δt = 基準間隔 × (量/平均量)^0.55</code> を用いて、各授乳の「量→次回」を見積もり。</li>
+      <li><b>${fatherName}の最終授乳は目標起床${state.settings.motherTargetWake}に届く最小量を逆算</b>。
+        <code>量 = 平均量 × (必要間隔/基準間隔)^(1/0.55)</code>。安全上限 ${state.settings.safeMaxVolumeMl}ml でクランプ。</li>
+      <li><b>目標起床以降の最初の予測授乳を${motherName}が直母で対応</b> → 連続睡眠ブロック終点。</li>
+    </ol>
+    <div class="mt-3 text-xs text-gray-500">
+      信頼度: ${Math.round(m.confidence*100)}% (サンプル ${m.sampleSize}件) — 授乳記録が増えるほど精度が上がります。
+      平均間隔 ${m.baseInterval.toFixed(2)}h / 平均量 ${Math.round(m.avgVolume)}ml を使用。
+    </div>`;
+}
+
+// ---------- settings ----------
+function renderSettings(){
+  document.getElementById("setNameA").value=state.settings.nameA;
+  document.getElementById("setNameB").value=state.settings.nameB;
+  document.getElementById("setColorA").value=state.settings.colorA;
+  document.getElementById("setColorB").value=state.settings.colorB;
+  document.getElementById("setSleepGoal").value=state.settings.sleepGoalHours;
+  document.getElementById("setBabyBirth").value=state.settings.babyBirthdate||"";
+  const bf = document.getElementById("setBF");
+  bf.innerHTML = `<option value="B">${state.settings.nameB} (母)</option><option value="A">${state.settings.nameA} (母)</option>`;
+  bf.value = state.settings.breastfeedingParent;
+  document.getElementById("setMSleep").value = state.settings.motherSleepStart;
+  document.getElementById("setMWake").value = state.settings.motherTargetWake;
+  document.getElementById("setFEnd").value = state.settings.fatherShiftEnd;
+  document.getElementById("setVMin").value = state.settings.safeMinVolumeMl;
+  document.getElementById("setVMax").value = state.settings.safeMaxVolumeMl;
+
+  const root=document.getElementById("categoryList");
+  root.innerHTML = state.categories.map(c=>`
+    <div class="flex items-center gap-2" data-cid="${c.id}">
+      <input type="color" value="${c.color}" data-prop="color" class="border rounded-lg h-9 w-12">
+      <input type="text" value="${escapeHtml(c.name)}" data-prop="name" class="border rounded-lg px-2 py-1 text-sm flex-1">
+      <button class="text-red-500 text-sm" data-remove="${c.id}">削除</button>
+    </div>`).join("");
+  root.querySelectorAll("[data-cid]").forEach(row=>{
+    const id=row.dataset.cid;
+    row.querySelectorAll("[data-prop]").forEach(inp=>{
+      inp.onchange=()=>{
+        const c=state.categories.find(x=>x.id===id);
+        c[inp.dataset.prop]=inp.value;
+        save();
+      };
+    });
+    row.querySelector("[data-remove]").onclick=()=>{
+      state.categories = state.categories.filter(c=>c.id!==id);
+      save(); renderSettings();
+    };
+  });
+}
+
+// ---------- modal ----------
+function openModal(t){
+  editingId = t && t.id ? t.id : null;
+  document.getElementById("modalTitle").textContent = editingId?"タスクを編集":"タスクを追加";
+  const fCat=document.getElementById("fCategory");
+  fCat.innerHTML = state.categories.map(c=>`<option value="${c.id}">${c.name}</option>`).join("");
+
+  document.getElementById("fTitle").value = t?.title || "";
+  document.getElementById("fCategory").value = t?.categoryId || state.categories[0]?.id || "";
+  document.getElementById("fAssignee").value = t?.assignee || "A";
+  document.getElementById("fStart").value = t?.start ? fmtDT(new Date(t.start)) : fmtDT(new Date());
+  // 既存タスクで所要時間がカテゴリ既定と異なる場合のみ表示
+  if (t?.start && t?.end){
+    const mins = Math.max(0, Math.round((new Date(t.end)-new Date(t.start))/60000));
+    const defaultMin = defaultDuration(t.categoryId);
+    document.getElementById("fDuration").value = mins===defaultMin ? "" : String(mins);
+  } else {
+    document.getElementById("fDuration").value = "";
+  }
+  document.getElementById("fRepeat").value = t?.repeat || "none";
+  document.getElementById("fDone").checked = !!t?.done;
+  document.getElementById("fNotes").value = t?.notes || "";
+  document.getElementById("modalDelete").classList.toggle("hidden", !editingId);
+
+  document.getElementById("fAssignee").innerHTML =
+    `<option value="A">${state.settings.nameA}</option>
+     <option value="B">${state.settings.nameB}</option>
+     <option value="SHARED">共通</option>`;
+  document.getElementById("fAssignee").value = t?.assignee || "A";
+
+  document.getElementById("modal").classList.remove("hidden");
+}
+function closeModal(){ document.getElementById("modal").classList.add("hidden"); editingId=null; }
+
+function saveModal(){
+  const startStr = document.getElementById("fStart").value;
+  if (!startStr){ alert("開始時刻を入力してください。"); return; }
+  const catId = document.getElementById("fCategory").value;
+  const rawDur = +document.getElementById("fDuration").value;
+  const durMin = rawDur > 0 ? rawDur : defaultDuration(catId);
+  const startDate = parseDT(startStr);
+  const endDate = new Date(startDate.getTime() + durMin*60000);
+  const t = {
+    id: editingId || uid(),
+    title: document.getElementById("fTitle").value.trim(),
+    categoryId: catId,
+    assignee: document.getElementById("fAssignee").value,
+    start: startDate.toISOString(),
+    end:   endDate.toISOString(),
+    repeat: document.getElementById("fRepeat").value,
+    done: document.getElementById("fDone").checked,
+    notes: document.getElementById("fNotes").value,
+  };
+  const idx = state.tasks.findIndex(x=>x.id===t.id);
+  if (idx>=0) state.tasks[idx]=t; else state.tasks.push(t);
+  save();
+  closeModal();
+  render();
+}
+
+function deleteCurrent(){
+  if (!editingId) return;
+  if (!confirm("このタスクを削除しますか?")) return;
+  state.tasks = state.tasks.filter(x=>x.id!==editingId);
+  save(); closeModal(); render();
+}
+
+// ---------- utils ----------
+function escapeHtml(s){ return String(s||"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// ---------- sample data ----------
+function loadSampleData(){
+  const today = startOfDay(new Date());
+  const mk = (d,hh,mm,dur=30,assignee="A",cat="feed",title="")=>{
+    const s=new Date(today); s.setDate(s.getDate()+d); s.setHours(hh,mm,0,0);
+    const e=new Date(s.getTime()+dur*60000);
+    return {id:uid(),title,categoryId:cat,assignee,start:s.toISOString(),end:e.toISOString(),repeat:"none",done:false,notes:""};
+  };
+  state.tasks = [
+    mk(0,6,0,30,"B","feed","朝の授乳"),
+    mk(0,7,30,30,"A","meal","離乳食"),
+    mk(0,9,0,60,"A","play","お散歩"),
+    mk(0,12,0,30,"B","feed","昼の授乳"),
+    mk(0,14,0,60,"SHARED","clinic","1歳児健診"),
+    mk(0,18,30,30,"A","bath","お風呂"),
+    mk(0,20,0,30,"B","sleep_kid","寝かしつけ"),
+    mk(1,6,30,30,"A","feed","朝の授乳"),
+    mk(1,19,0,30,"A","bath","お風呂"),
+    mk(-1,6,0,30,"A","feed",""),
+    mk(-1,19,0,30,"B","bath",""),
+  ];
+  // feedings (last 36 hours, ~every 2.5h)
+  state.feedings = [];
+  const nowMs = Date.now();
+  for (let h = 36; h >= 0; h -= 2.5){
+    const t = new Date(nowMs - h*3600000);
+    const method = Math.random() < 0.6 ? "breast" : (Math.random()<0.5 ? "pumped" : "formula");
+    const volume = method==="breast" ? 0 : Math.round((70 + Math.random()*30)/5)*5;
+    const parent = method==="breast" ? "B" : (Math.random()<0.7 ? "B" : "A");
+    state.feedings.push({
+      id: uid(), time: t.toISOString(), method,
+      volumeMl: volume, durationMin: 15 + Math.floor(Math.random()*10),
+      side: method==="breast" ? (Math.random()<0.5 ? "LR":"L") : "", parent, note: ""
+    });
+  }
+  // pumpings: 3 records (morning, afternoon, before sleep)
+  state.pumpings = [];
+  for (let h of [4, 14, 22]){
+    const t = new Date(); t.setHours(h,0,0,0);
+    state.pumpings.push({
+      id: uid(), time: t.toISOString(),
+      volumeMl: 80+Math.floor(Math.random()*40), durationMin: 15, side: "LR", note: ""
+    });
+  }
+  // baby birthdate: 3 weeks ago
+  state.settings.babyBirthdate = fmtDate(new Date(Date.now() - 21*86400000));
+
+  // sleep (last 5 nights)
+  state.sleeps = [];
+  for (let i=1;i<=5;i++){
+    const s=new Date(today); s.setDate(s.getDate()-i); s.setHours(23,0,0,0);
+    const e=new Date(today); e.setDate(e.getDate()-i+1); e.setHours(5+Math.floor(Math.random()*3),30,0,0);
+    state.sleeps.push({id:uid(),parent:"A",start:s.toISOString(),end:e.toISOString(),memo:""});
+    const s2=new Date(today); s2.setDate(s2.getDate()-i); s2.setHours(22,30,0,0);
+    const e2=new Date(today); e2.setDate(e2.getDate()-i+1); e2.setHours(5+Math.floor(Math.random()*3),0,0,0);
+    state.sleeps.push({id:uid(),parent:"B",start:s2.toISOString(),end:e2.toISOString(),memo:"夜間授乳で中断あり"});
+  }
+  save(); render();
+}
+
+// ============================================================
+//  Event wiring
+// ============================================================
+document.querySelectorAll(".tab").forEach(b=>{
+  b.onclick=()=>{ currentView=b.dataset.tab; render(); };
+});
+
+document.getElementById("btnAdd").onclick=()=>openModal();
+document.getElementById("fab").onclick=()=>openModal();
+// モーダル外側タップで閉じる(モバイルでの使い勝手向上)
+document.getElementById("modal").addEventListener("click",(e)=>{
+  if (e.target.id==="modal") closeModal();
+});
+document.getElementById("modalClose").onclick=closeModal;
+document.getElementById("modalCancel").onclick=closeModal;
+document.getElementById("modalSave").onclick=saveModal;
+document.getElementById("modalDelete").onclick=deleteCurrent;
+
+document.getElementById("prevWeek").onclick=()=>{ weekAnchor=addDays(weekAnchor,-7); render(); };
+document.getElementById("nextWeek").onclick=()=>{ weekAnchor=addDays(weekAnchor, 7); render(); };
+document.getElementById("todayBtn").onclick=()=>{ weekAnchor=startOfWeek(new Date()); render(); };
+
+document.getElementById("filterAssignee").onchange=render;
+document.getElementById("filterCategory").onchange=render;
+document.getElementById("filterSearch").oninput=render;
+
+// feeding log
+document.getElementById("feAdd").onclick=()=>{
+  const t = document.getElementById("feTime").value;
+  if (!t){ alert("時刻を入力してください"); return; }
+  const rec = {
+    id: uid(),
+    time: new Date(t).toISOString(),
+    method: document.getElementById("feMethod").value,
+    volumeMl: +document.getElementById("feVolume").value || 0,
+    durationMin: +document.getElementById("feDur").value || 0,
+    side: document.getElementById("feSide").value,
+    parent: document.getElementById("feParent").value,
+    note: document.getElementById("feNote").value,
+  };
+  state.feedings.push(rec);
+  save();
+  ["feVolume","feDur","feNote"].forEach(id=>document.getElementById(id).value="");
+  render();
+};
+document.getElementById("puAdd").onclick=()=>{
+  const t = document.getElementById("puTime").value;
+  if (!t){ alert("時刻を入力してください"); return; }
+  const rec = {
+    id: uid(),
+    time: new Date(t).toISOString(),
+    volumeMl: +document.getElementById("puVolume").value || 0,
+    durationMin: +document.getElementById("puDur").value || 0,
+    side: document.getElementById("puSide").value,
+    note: document.getElementById("puNote").value,
+  };
+  state.pumpings.push(rec);
+  save();
+  ["puVolume","puDur","puNote"].forEach(id=>document.getElementById(id).value="");
+  render();
+};
+
+// optimizer
+document.getElementById("optRun").onclick=()=>{
+  // sync inline param inputs into settings (non-persistent until save)
+  const s = state.settings;
+  const dateStr = document.getElementById("optDate").value || fmtDate(new Date());
+  const mSleep = document.getElementById("optMSleep").value || s.motherSleepStart;
+  const mWake  = document.getElementById("optMWake").value  || s.motherTargetWake;
+  const fEnd   = document.getElementById("optFEnd").value   || s.fatherShiftEnd;
+  // temporary apply to settings (persist so render flows see them)
+  s.motherSleepStart = mSleep;
+  s.motherTargetWake = mWake;
+  s.fatherShiftEnd   = fEnd;
+  save();
+  const baseDate = new Date(dateStr);
+  const result = optimizeNight(baseDate);
+  displayOptResult(result);
+};
+document.getElementById("optRerun").onclick=()=>document.getElementById("optRun").click();
+document.getElementById("optApply").onclick=()=>{
+  if (!lastOptResult) return;
+  if (!confirm("このプランをカレンダーに反映します(タスクと睡眠ブロックを追加)。よろしいですか?")) return;
+  applyPlanToCalendar(lastOptResult);
+  alert("カレンダーに反映しました。");
+  currentView = "calendar";
+  render();
+};
+
+document.getElementById("sleepAdd").onclick=()=>{
+  const p=document.getElementById("sleepParent").value;
+  const s=document.getElementById("sleepStart").value;
+  const e=document.getElementById("sleepEnd").value;
+  const m=document.getElementById("sleepMemo").value;
+  if (!s||!e){ alert("開始/終了時刻を入力してください。"); return; }
+  if (new Date(e)<=new Date(s)){ alert("終了は開始より後にしてください。"); return; }
+  state.sleeps.push({id:uid(),parent:p,start:new Date(s).toISOString(),end:new Date(e).toISOString(),memo:m});
+  save();
+  document.getElementById("sleepMemo").value="";
+  render();
+};
+
+// settings events (single delegated listener)
+document.addEventListener("change",(e)=>{
+  const id = e.target.id;
+  const S = state.settings;
+  if (id==="setNameA") S.nameA = e.target.value || "親A";
+  else if (id==="setNameB") S.nameB = e.target.value || "親B";
+  else if (id==="setColorA") S.colorA = e.target.value;
+  else if (id==="setColorB") S.colorB = e.target.value;
+  else if (id==="setSleepGoal") S.sleepGoalHours = Math.max(3, +e.target.value || 7);
+  else if (id==="setBabyBirth") S.babyBirthdate = e.target.value || "";
+  else if (id==="setBF") S.breastfeedingParent = e.target.value;
+  else if (id==="setMSleep") S.motherSleepStart = e.target.value || "22:00";
+  else if (id==="setMWake")  S.motherTargetWake = e.target.value || "05:00";
+  else if (id==="setFEnd")   S.fatherShiftEnd = e.target.value || "03:00";
+  else if (id==="setVMin")   S.safeMinVolumeMl = +e.target.value || 40;
+  else if (id==="setVMax")   S.safeMaxVolumeMl = +e.target.value || 160;
+  else return;
+  save(); render();
+});
+document.getElementById("addCategory").onclick=()=>{
+  state.categories.push({id:uid(),name:"新カテゴリ",color:"#60a5fa"});
+  save(); renderSettings();
+};
+document.getElementById("btnReset").onclick=()=>{
+  if (!confirm("全データをリセットしますか? この操作は取り消せません。")) return;
+  state = structuredClone(DEFAULT_STATE);
+  save(); render();
+};
+document.getElementById("btnSample").onclick=()=>{
+  if (state.tasks.length && !confirm("現在のデータを上書きしてサンプルを読み込みますか?")) return;
+  loadSampleData();
+};
+
+document.getElementById("btnExport").onclick=()=>{
+  const blob = new Blob([JSON.stringify(state,null,2)], {type:"application/json"});
+  const url = URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url; a.download=`kosodate_${fmtDate(new Date())}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+document.getElementById("btnImport").onclick=()=>document.getElementById("importFile").click();
+document.getElementById("importFile").onchange=(e)=>{
+  const f=e.target.files[0]; if (!f) return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try {
+      const data=JSON.parse(r.result);
+      if (!data.settings || !data.tasks) throw new Error("invalid");
+      state=data; save(); render();
+      alert("インポートが完了しました。");
+    } catch(err){ alert("インポートに失敗しました: "+err.message); }
+  };
+  r.readAsText(f);
+};
+
+// first paint
+render();
+</script>
+</body>
+</html>
